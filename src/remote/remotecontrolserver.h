@@ -73,6 +73,7 @@ class RemoteControlServer : public QObject {
     Reply handleLoad(const QJsonObject& request);
     Reply handleDeckInfo(const QJsonObject& request);
     Reply handleAutoDJInsert(const QJsonObject& request);
+    Reply handleAutoDJRemove(const QJsonObject& request);
     Reply handleAutoDJList();
     Reply handleAutoDJClear();
     Reply handleSetTransitionMode(const QJsonObject& request);

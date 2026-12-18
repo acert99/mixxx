@@ -634,6 +634,8 @@ RemoteControlServer::Reply RemoteControlServer::dispatch(
         return handleDeckInfo(request);
     } else if (cmd == QLatin1String("autodj_insert")) {
         return handleAutoDJInsert(request);
+    } else if (cmd == QLatin1String("autodj_remove")) {
+        return handleAutoDJRemove(request);
     } else if (cmd == QLatin1String("autodj_list")) {
         return handleAutoDJList();
     } else if (cmd == QLatin1String("autodj_clear")) {
@@ -968,6 +970,80 @@ RemoteControlServer::Reply RemoteControlServer::handleAutoDJInsert(const QJsonOb
     return Reply::success(QJsonObject{
             {QStringLiteral("track_id"), trackIdToJson(trackId)},
             {QStringLiteral("position"), finalIndex},
+    });
+}
+
+RemoteControlServer::Reply RemoteControlServer::handleAutoDJRemove(const QJsonObject& request) {
+    ParamError error;
+    int position = 0;
+    if (!readRequiredInt(request, QStringLiteral("position"), &position, &error)) {
+        return Reply::failure(error);
+    }
+    if (position < 0) {
+        return Reply::failure(kErrorInvalidParam,
+                QStringLiteral("position must be an integer >= 0"));
+    }
+    const int playlistId = autoDJPlaylistId();
+    if (playlistId == kInvalidPlaylistId) {
+        return Reply::failure(kErrorInternal, QStringLiteral("Auto DJ playlist not found"));
+    }
+    // Same ordering as autodj_list, so the 0-based index matches it
+    QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
+    query.prepare(QStringLiteral(
+            "SELECT position, track_id FROM PlaylistTracks "
+            "WHERE playlist_id = :playlist_id ORDER BY position ASC"));
+    query.bindValue(QStringLiteral(":playlist_id"), playlistId);
+    if (!query.exec()) {
+        kLogger.warning() << "Failed to query the Auto DJ queue" << query.lastError();
+        return Reply::failure(kErrorInternal, QStringLiteral("Database query failed"));
+    }
+    QList<int> daoPositions;
+    QList<TrackId> trackIds;
+    while (query.next()) {
+        daoPositions.append(query.value(0).toInt());
+        trackIds.append(TrackId(query.value(1)));
+    }
+    if (position >= daoPositions.size()) {
+        return Reply::failure(kErrorInvalidParam,
+                QStringLiteral("position %1 is out of range (queue length %2)")
+                        .arg(QString::number(position),
+                                QString::number(daoPositions.size())));
+    }
+    const TrackId trackId = trackIds.at(position);
+    if (position == 0 && m_pAutoDJProcessor &&
+            m_pAutoDJProcessor->getState() != AutoDJProcessor::ADJ_DISABLED) {
+        // While Auto DJ is enabled the first queue entry is the track it
+        // has already loaded into the idle deck: it stays on top of the
+        // queue until it starts playing. Removing it would desync Auto DJ.
+        bool loaded = m_pAutoDJProcessor->nextTrackLoaded();
+        const int decks = m_pPlayerManager->numberOfDecks();
+        for (int i = 0; !loaded && i < decks; ++i) {
+            BaseTrackPlayer* pPlayer = m_pPlayerManager->getDeckBase(i);
+            if (!pPlayer) {
+                continue;
+            }
+            const TrackPointer pLoaded = pPlayer->getLoadedTrack();
+            loaded = pLoaded && pLoaded->getId() == trackId;
+        }
+        if (loaded) {
+            return Reply::failure(kErrorInvalidParam,
+                    QStringLiteral(
+                            "position 0 is the next track, already loaded into "
+                            "a deck by Auto DJ; it cannot be removed while Auto "
+                            "DJ is enabled"));
+        }
+    }
+    const int before = static_cast<int>(daoPositions.size());
+    // Emits tracksRemoved, which triggers the autodj_state event
+    playlistDao().removeTrackFromPlaylist(playlistId, daoPositions.at(position));
+    const int after = autoDJQueueLength();
+    if (after != before - 1) {
+        return Reply::failure(kErrorInternal,
+                QStringLiteral("Failed to remove track from the Auto DJ queue"));
+    }
+    return Reply::success(QJsonObject{
+            {QStringLiteral("removed_track_id"), trackIdToJson(trackId)},
+            {QStringLiteral("queue_length"), after},
     });
 }
 
