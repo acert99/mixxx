@@ -29,6 +29,7 @@
 #ifdef __MODPLUG__
 #include "preferences/dialog/dlgprefmodplug.h"
 #endif
+#include "remote/remotecontrolserver.h"
 #include "skin/skincontrols.h"
 #include "soundio/soundmanager.h"
 #include "sources/soundsourceproxy.h"
@@ -676,6 +677,12 @@ void CoreServices::initialize(QApplication* pApp) {
         }
     }
 
+    // Disabled unless [RemoteControl],Enabled is set in mixxx.cfg
+    m_pRemoteControlServer = std::make_unique<RemoteControlServer>(pConfig,
+            m_pPlayerManager.get(),
+            m_pTrackCollectionManager.get(),
+            m_pLibrary.get());
+
     m_isInitialized = true;
 }
 
@@ -783,6 +790,9 @@ void CoreServices::finalize() {
 
     Timer t("CoreServices::~CoreServices");
     t.start();
+
+    // Depends on PlayerManager, Library and TrackCollectionManager
+    m_pRemoteControlServer.reset();
 
     // Stop all pending library operations
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "stopping pending Library tasks";

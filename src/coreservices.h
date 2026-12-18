@@ -20,6 +20,7 @@ class ControllerManager;
 class VinylControlManager;
 class TrackCollectionManager;
 class Library;
+class RemoteControlServer;
 class SkinControls;
 class ControlPushButton;
 
@@ -145,6 +146,7 @@ class CoreServices : public QObject {
 
     std::unique_ptr<SkinControls> m_pSkinControls;
     std::unique_ptr<ControlPushButton> m_pTouchShift;
+    std::unique_ptr<RemoteControlServer> m_pRemoteControlServer;
 
     Timer m_runtime_timer;
     const CmdlineArgs& m_cmdlineArgs;
