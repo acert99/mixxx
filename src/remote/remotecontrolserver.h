@@ -71,6 +71,7 @@ class RemoteControlServer : public QObject {
     Reply handleSubscribe(Connection* pConnection, const QJsonObject& request);
     Reply handleUnsubscribe(Connection* pConnection, const QJsonObject& request);
     Reply handleLoad(const QJsonObject& request);
+    Reply handleDeckInfo(const QJsonObject& request);
     Reply handleAutoDJInsert(const QJsonObject& request);
     Reply handleAutoDJList();
     Reply handleAutoDJClear();

@@ -179,6 +179,29 @@ QJsonValue trackIdToJson(TrackId trackId) {
     return QJsonValue(trackId.toVariant().toInt());
 }
 
+/// Inserts the track fields of the track_loaded event (and of the deck_info
+/// result) into pObject. All fields are null if there is no track.
+void insertTrackFields(QJsonObject* pObject, const TrackPointer& pTrack) {
+    if (!pTrack) {
+        const QJsonValue nullValue(QJsonValue::Null);
+        pObject->insert(QStringLiteral("path"), nullValue);
+        pObject->insert(QStringLiteral("track_id"), nullValue);
+        pObject->insert(QStringLiteral("artist"), nullValue);
+        pObject->insert(QStringLiteral("title"), nullValue);
+        pObject->insert(QStringLiteral("bpm"), nullValue);
+        pObject->insert(kKey, nullValue);
+        pObject->insert(QStringLiteral("duration"), nullValue);
+        return;
+    }
+    pObject->insert(QStringLiteral("path"), pTrack->getLocation());
+    pObject->insert(QStringLiteral("track_id"), trackIdToJson(pTrack->getId()));
+    pObject->insert(QStringLiteral("artist"), pTrack->getArtist());
+    pObject->insert(QStringLiteral("title"), pTrack->getTitle());
+    pObject->insert(QStringLiteral("bpm"), pTrack->getBpm());
+    pObject->insert(kKey, pTrack->getKeys().getGlobalKeyText());
+    pObject->insert(QStringLiteral("duration"), pTrack->getDuration());
+}
+
 QString autoDJStateName(int state) {
     switch (static_cast<AutoDJProcessor::AutoDJState>(state)) {
     case AutoDJProcessor::ADJ_IDLE:
@@ -607,6 +630,8 @@ RemoteControlServer::Reply RemoteControlServer::dispatch(
         return handleUnsubscribe(pConnection, request);
     } else if (cmd == QLatin1String("load")) {
         return handleLoad(request);
+    } else if (cmd == QLatin1String("deck_info")) {
+        return handleDeckInfo(request);
     } else if (cmd == QLatin1String("autodj_insert")) {
         return handleAutoDJInsert(request);
     } else if (cmd == QLatin1String("autodj_list")) {
@@ -823,18 +848,43 @@ void RemoteControlServer::onTrackLoaded(
     if (!pTrack || openConnectionCount() == 0) {
         return;
     }
-    broadcast(QJsonObject{
+    QJsonObject message{
             {kEvent, QStringLiteral("track_loaded")},
             {QStringLiteral("deck"), deckNumber},
             {kGroup, group},
-            {QStringLiteral("path"), pTrack->getLocation()},
-            {QStringLiteral("track_id"), trackIdToJson(pTrack->getId())},
-            {QStringLiteral("artist"), pTrack->getArtist()},
-            {QStringLiteral("title"), pTrack->getTitle()},
-            {QStringLiteral("bpm"), pTrack->getBpm()},
-            {kKey, pTrack->getKeys().getGlobalKeyText()},
-            {QStringLiteral("duration"), pTrack->getDuration()},
-    });
+    };
+    insertTrackFields(&message, pTrack);
+    broadcast(message);
+}
+
+RemoteControlServer::Reply RemoteControlServer::handleDeckInfo(const QJsonObject& request) {
+    ParamError error;
+    int deck = 0;
+    if (!readRequiredInt(request, QStringLiteral("deck"), &deck, &error)) {
+        return Reply::failure(error);
+    }
+    if (deck < 1 || deck > m_pPlayerManager->numberOfDecks()) {
+        return Reply::failure(kErrorInvalidDeck,
+                QStringLiteral("deck must be in 1..%1")
+                        .arg(m_pPlayerManager->numberOfDecks()));
+    }
+    BaseTrackPlayer* pPlayer = m_pPlayerManager->getDeckBase(deck - 1);
+    if (!pPlayer) {
+        return Reply::failure(kErrorInvalidDeck, QString::number(deck));
+    }
+    const QString group = PlayerManager::groupForDeck(deck - 1);
+    // Set as soon as a load is requested, i.e. possibly before the
+    // track_loaded event of that load.
+    const TrackPointer pTrack = pPlayer->getLoadedTrack();
+    QJsonObject result{
+            {QStringLiteral("deck"), deck},
+            {kGroup, group},
+            {QStringLiteral("loaded"), static_cast<bool>(pTrack)},
+            {QStringLiteral("playing"),
+                    ControlObject::get(ConfigKey(group, QStringLiteral("play"))) > 0.0},
+    };
+    insertTrackFields(&result, pTrack);
+    return Reply::success(result);
 }
 
 PlaylistDAO& RemoteControlServer::playlistDao() const {
